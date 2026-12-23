@@ -40,6 +40,8 @@ spec:
         envFrom:
         - secretRef:
             name: ghost-mcp-env
+        - secretRef:
+            name: ghost-mcp-gateway
         ports:
         - containerPort: 8000
           name: http

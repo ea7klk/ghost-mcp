@@ -2,7 +2,7 @@
 
 Deploys [siva-sub/ghost-cms-mcp-server](https://github.com/siva-sub/ghost-cms-mcp-server)
 as a remote MCP server for the Ghost blog at <https://ea7klk.es>, exposed at
-<https://ghost-mcp.ea7klk.es> with Traefik BasicAuth in front.
+<https://ghost-mcp.ea7klk.es> behind a Supergateway API key.
 
 ## How it works
 
@@ -22,14 +22,18 @@ would otherwise break the read tools:
 
 The container listens on port `8000`. `GET /healthz` is the Supergateway health
 endpoint (it checks that the child MCP server can answer), used by the
-Deployment probes.
+Deployment probes; it is answered before the API key check and stays
+unauthenticated.
 
 ## Endpoint and authentication
 
 - URL: `https://ghost-mcp.ea7klk.es/mcp` (Streamable HTTP)
-- BasicAuth: user `volker`, enforced by the Traefik middleware
-  `ea7klk-blog/ghost-mcp-basic-auth`; the htpasswd entry lives in the
-  `ghost-mcp-basic-auth` Secret.
+- Authentication: Supergateway API key from `SUPERGATEWAY_API_KEY` in the
+  `ghost-mcp-gateway` Secret. Clients send it as `Authorization: Bearer <key>`
+  or `X-API-Key: <key>`; anything else gets `401` with
+  `WWW-Authenticate: Bearer realm="supergateway"`. There is no Traefik BasicAuth.
+- The local, uncommitted copy of the key is kept by the operator at
+  `/root/secrets/ghost-mcp-api-key.txt` (not part of this repository).
 - Ghost API credentials live in the `ghost-mcp-env` Secret
   (`GHOST_URL`, `GHOST_ADMIN_API_KEY`, `GHOST_CONTENT_API_KEY`).
 
@@ -47,7 +51,7 @@ controller certificate.
 - Image: `ghcr.io/ea7klk/ghost-mcp`, pinned by digest in
   `fleet/ghost-mcp/deployment.yaml`.
 - Ingress: Traefik `IngressRoute` on `websecure`, certificate via
-  `acmeresolver`, BasicAuth middleware attached to the route.
+  `acmeresolver`; the route carries no authentication middleware.
 
 ### Releasing a new image
 
@@ -71,7 +75,7 @@ Do not use `kubectl set image` or edit the live Deployment: Fleet has
       "type": "http",
       "url": "https://ghost-mcp.ea7klk.es/mcp",
       "headers": {
-        "Authorization": "Basic <base64(volker:<password>)>"
+        "Authorization": "Bearer <api-key>"
       }
     }
   }
