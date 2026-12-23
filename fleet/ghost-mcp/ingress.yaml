@@ -1,0 +1,29 @@
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: ghost-mcp-basic-auth
+  namespace: ea7klk-blog
+spec:
+  basicAuth:
+    realm: Ghost MCP
+    removeHeader: true
+    secret: ghost-mcp-basic-auth
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: ghost-mcp
+  namespace: ea7klk-blog
+spec:
+  entryPoints:
+  - websecure
+  routes:
+  - kind: Rule
+    match: Host(`ghost-mcp.ea7klk.es`)
+    middlewares:
+    - name: ghost-mcp-basic-auth
+    services:
+    - name: ghost-mcp
+      port: 8000
+  tls:
+    certResolver: acmeresolver

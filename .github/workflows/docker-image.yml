@@ -1,0 +1,167 @@
+name: Docker image
+
+# Delivery is: build and publish the image to GHCR here, then pin the
+# published digest in fleet/ghost-mcp/deployment.yaml. Fleet reconciles the
+# bundle from spainip/infra onto the k3s cluster with `correctDrift` enabled,
+# so the digest pin is the only durable way to ship a release.
+
+on:
+  push:
+    branches:
+      - "**"
+    tags:
+      - "**"
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - closed
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Image tag to publish (for example 1.0.1)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'release' && !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    name: Build and publish Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE_VERSION: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.version }}
+    outputs:
+      image: ${{ steps.image.outputs.name }}
+      digest: ${{ steps.build.outputs.digest }}
+      version: ${{ env.IMAGE_VERSION }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Check entrypoint syntax
+        run: node --check entry.mjs
+
+      - name: Set image name
+        id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: |
+            type=ref,event=tag
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=${{ env.IMAGE_VERSION }},enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable=${{ github.event_name == 'release' || github.event_name == 'workflow_dispatch' }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
+      - name: Log in to GHCR
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and publish
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: ${{ github.event_name == 'release' || github.event_name == 'workflow_dispatch' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Record published image
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+        run: |
+          {
+            echo "## Published image"
+            echo
+            echo '```'
+            echo "${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  pin:
+    name: Pin image digest in fleet manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: build
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: write
+    env:
+      IMAGE_NAME: ${{ needs.build.outputs.image }}
+      IMAGE_DIGEST: ${{ needs.build.outputs.digest }}
+      IMAGE_VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Pin published digest
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, sys
+
+          path = "fleet/ghost-mcp/deployment.yaml"
+          image_name = os.environ["IMAGE_NAME"]
+          digest = os.environ["IMAGE_DIGEST"]
+          version = os.environ["IMAGE_VERSION"]
+
+          if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest or ""):
+              sys.exit(f"unexpected digest: {digest!r}")
+
+          with open(path, encoding="utf-8") as handle:
+              original = handle.read()
+
+          pattern = re.compile(re.escape(image_name) + r"(?::[^\s]+|@sha256:[0-9a-f]{64})")
+          updated, count = pattern.subn(f"{image_name}@{digest}", original)
+          if count != 1:
+              sys.exit(f"expected exactly one image reference in {path}, found {count}")
+          if updated == original:
+              print(f"{path} already pins {digest}; nothing to do")
+              raise SystemExit(0)
+
+          with open(path, "w", encoding="utf-8") as handle:
+              handle.write(updated)
+          print(f"pinned ghost-mcp image to {digest} for {version}")
+          PY
+          if git diff --quiet -- fleet/ghost-mcp/deployment.yaml; then
+            echo "No change to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add fleet/ghost-mcp/deployment.yaml
+          git commit -m "chore(ghost-mcp): pin image to ${IMAGE_VERSION} (${IMAGE_DIGEST:0:19})"
+          git push

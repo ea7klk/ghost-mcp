@@ -1,0 +1,15 @@
+{
+  "name": "ghost-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Ghost CMS MCP server (siva-sub/ghost-cms-mcp-server) exposed over Streamable HTTP",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "ghost-cms-mcp-server": "1.0.0",
+    "supergateway": "4.5.0"
+  }
+}
