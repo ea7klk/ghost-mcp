@@ -82,5 +82,7 @@ spec:
       restartPolicy: Always
       schedulerName: default-scheduler
       securityContext:
+        runAsGroup: 1000
         runAsNonRoot: true
+        runAsUser: 1000
       terminationGracePeriodSeconds: 30
