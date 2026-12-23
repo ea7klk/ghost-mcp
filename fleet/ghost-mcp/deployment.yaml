@@ -20,7 +20,7 @@ spec:
       automountServiceAccountToken: false
       containers:
       - name: ghost-mcp
-        image: ghcr.io/ea7klk/ghost-mcp:1.0.0
+        image: ghcr.io/ea7klk/ghost-mcp@sha256:c241d9617081a6d055965d7485c79db9fbd6c010021c581d6a6a31ac713e97c4
         imagePullPolicy: IfNotPresent
         args:
         - --stdio
